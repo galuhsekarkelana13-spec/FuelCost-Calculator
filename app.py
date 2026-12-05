@@ -109,6 +109,12 @@ ss.setdefault("riwayat", [])
 ss.setdefault("hapus_idx", 0)
 ss.setdefault("yakin_hapus", False)
 
+# Streamlit menghapus nilai widget yang tidak tampil di satu putaran (misalnya slider
+# hari per bulan saat mode "Sekali saja"). Menugaskan ulang nilainya membuat input
+# tetap tersimpan, sehingga angka tidak kembali ke awal secara diam-diam.
+for _k in list(DEFAULTS) + ["hapus_idx", "yakin_hapus"]:
+    ss[_k] = ss[_k]
+
 
 # =====================================
 # FORMAT GAYA INDONESIA (1.234,5)
@@ -527,7 +533,7 @@ st.markdown(
 )
 st.markdown(
     '<div class="sublatar">Hitung biaya BBM dari satu kali jalan sampai rutinitas bulananmu. '
-    "Angka berubah langsung saat kamu mengetik.</div>",
+    "Angka berubah begitu kamu menekan Enter atau klik di luar kolom.</div>",
     unsafe_allow_html=True,
 )
 
@@ -560,14 +566,14 @@ with tab_hitung:
             with c:
                 st.number_input(
                     "Konsumsi BBM (km per liter)", min_value=0.1, step=0.5,
-                    format="%.1f", key="konsumsi",
+                    format="%.2f", key="konsumsi",
                     help="Angka awal hanya rata-rata kelas kendaraan. Isi sesuai kendaraanmu, "
                          "contoh: 40 berarti 1 liter cukup untuk 40 km.",
                 )
             with d:
                 st.number_input(
                     "Kapasitas tangki (liter)", min_value=0.5, step=0.5,
-                    format="%.1f", key="tangki",
+                    format="%.2f", key="tangki",
                 )
             with st.expander("Tidak tahu konsumsi BBM? Bantu hitung"):
                 st.markdown(
@@ -580,10 +586,10 @@ with tab_hitung:
                         "Isi bensin sampai penuh, reset trip meter ke 0, lalu pakai motor atau mobil seperti biasa. "
                         "Saat mengisi sampai penuh lagi, catat jarak di trip meter dan bensin yang masuk."
                     )
-                    st.number_input("Jarak di trip meter (km)", min_value=1.0, step=10.0, format="%.1f", key="bantu_km")
+                    st.number_input("Jarak di trip meter (km)", min_value=1.0, step=10.0, format="%.2f", key="bantu_km")
                     st.radio("Bensin yang masuk dicatat dalam", ["Liter", "Rupiah"], horizontal=True, key="bantu_satuan")
                     if ss["bantu_satuan"] == "Liter":
-                        st.number_input("Bensin yang masuk (liter)", min_value=0.1, step=0.5, format="%.1f", key="bantu_liter")
+                        st.number_input("Bensin yang masuk (liter)", min_value=0.1, step=0.5, format="%.2f", key="bantu_liter")
                     else:
                         st.number_input("Uang yang dibayar (Rp)", min_value=1000, step=5000, key="bantu_rupiah",
                                         help="Diubah ke liter memakai harga per liter di bawah.")
@@ -591,11 +597,11 @@ with tab_hitung:
                     st.caption("Cukup ingat kebiasaanmu: biasanya isi bensin berapa rupiah, dan habis dalam berapa hari.")
                     st.number_input("Biasanya isi bensin (Rp)", min_value=1000, step=5000, key="bantu_rp_isi")
                     st.number_input("Habis dalam berapa hari", min_value=1, max_value=60, step=1, key="bantu_hari")
-                    st.number_input("Jarak tempuh rata-rata per hari (km)", min_value=1.0, step=5.0, format="%.1f", key="bantu_km_hari")
+                    st.number_input("Jarak tempuh rata-rata per hari (km)", min_value=1.0, step=5.0, format="%.2f", key="bantu_km_hari")
                 else:
                     st.caption("Banyak motor dan mobil menampilkan angka rata-rata konsumsi di layar dashboard.")
                     st.radio("Satuan di dashboard", ["km/liter", "liter/100 km"], horizontal=True, key="bantu_dash_satuan")
-                    st.number_input("Angka di dashboard", min_value=0.1, step=0.5, format="%.1f", key="bantu_dash")
+                    st.number_input("Angka di dashboard", min_value=0.1, step=0.5, format="%.2f", key="bantu_dash")
 
                 nilai, galat = konsumsi_dari_bantuan()
                 if galat:
@@ -624,7 +630,7 @@ with tab_hitung:
                 )
 
             st.markdown("#### Perjalanan")
-            st.number_input("Jarak sekali jalan (km)", min_value=0.1, step=1.0, format="%.1f", key="jarak")
+            st.number_input("Jarak sekali jalan (km)", min_value=0.1, step=1.0, format="%.2f", key="jarak")
             g, h_ = st.columns(2)
             with g:
                 st.radio("Rute", ["Satu arah", "Pulang-pergi"], horizontal=True, key="rute")
@@ -640,8 +646,10 @@ with tab_hitung:
             )
             i, j = st.columns(2)
             with i:
-                if ss["kendaraan"] == "Mobil":
-                    st.toggle("AC menyala", key="ac")
+                st.toggle(
+                    "AC menyala (mobil)", key="ac",
+                    disabled=ss["kendaraan"] != "Mobil",
+                )
             with j:
                 st.toggle("Bawaan berat", key="bawaan", help="Nyalakan kalau membawa banyak barang atau penumpang. Mesin jadi sedikit lebih boros.")
 
@@ -763,7 +771,7 @@ with tab_hitung:
             ("Kendaraan", f"{ss['kendaraan']}, {ss['model']}"),
             ("Rute", ss["rute"]),
             ("Total jarak", f"{angka(h['jarak_total'], 1)} km"),
-            ("Konsumsi awal", f"{angka(ss['konsumsi'], 1)} km/liter"),
+            ("Konsumsi awal", f"{angka(ss['konsumsi'], 2)} km/liter"),
             ("Konsumsi setelah penyesuaian", f"{angka(h['konsumsi_efektif'], 1)} km/liter"),
             ("Tambahan bensin jaga-jaga", f"{ss['cadangan']}%"),
             ("Kebutuhan BBM", f"{angka(h['liter'], 2)} liter"),
