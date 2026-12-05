@@ -280,10 +280,32 @@ def sekarang():
     return datetime.now(ZONA).strftime("%Y-%m-%d %H:%M") if ZONA else datetime.now().strftime("%Y-%m-%d %H:%M")
 
 
+def kunci_nama(nama) -> str:
+    """Nama dibandingkan tanpa peduli huruf besar/kecil dan spasi berlebih."""
+    return " ".join(str(nama).split()).casefold()
+
+
+def cari_indeks(nama):
+    """Posisi perjalanan bernama sama di riwayat, atau None."""
+    k = kunci_nama(nama)
+    for i, r in enumerate(ss["riwayat"]):
+        if kunci_nama(r.get("nama", "")) == k:
+            return i
+    return None
+
+
+def nama_otomatis() -> str:
+    """Nama bawaan 'Perjalanan N' yang belum dipakai, supaya tidak tertimpa tanpa sengaja."""
+    n = len(ss["riwayat"]) + 1
+    while cari_indeks(f"Perjalanan {n}") is not None:
+        n += 1
+    return f"Perjalanan {n}"
+
+
 def simpan_perjalanan():
     h = hitung(**ambil_parameter())
-    nama = ss["nama_trip"].strip() or f"Perjalanan {len(ss['riwayat']) + 1}"
-    ss["riwayat"].append({
+    nama = " ".join(ss["nama_trip"].split()) or nama_otomatis()
+    data = {
         "waktu": sekarang(),
         "nama": nama,
         "kendaraan": ss["kendaraan"],
@@ -295,9 +317,15 @@ def simpan_perjalanan():
         "total": round(h["total"]),
         "penumpang": ss["penumpang"],
         "per_orang": round(h["per_orang"]),
-    })
+    }
+    idx = cari_indeks(nama)
+    if idx is None:
+        ss["riwayat"].append(data)
+        st.toast(f"Tersimpan: {nama}")
+    else:
+        ss["riwayat"][idx] = data  # nama sama: timpa data lama di posisi yang sama
+        st.toast(f"Diperbarui (menimpa data lama): {nama}")
     ss["nama_trip"] = ""
-    st.toast(f"Tersimpan: {nama}")
 
 
 def hapus_terpilih():
@@ -892,6 +920,13 @@ with tab_hitung:
         st.text_input(
             "Nama perjalanan", key="nama_trip", placeholder="Contoh: Jakarta ke Bandung",
         )
+        if ss["nama_trip"].strip():
+            if cari_indeks(ss["nama_trip"]) is not None:
+                st.caption("Nama ini sudah ada di riwayat. Kalau disimpan, data lama akan ditimpa.")
+            else:
+                st.caption("Nama baru. Akan disimpan sebagai perjalanan baru.")
+        else:
+            st.caption("Kosongkan nama untuk memakai nama otomatis (Perjalanan 1, 2, dst). Pakai nama yang sama untuk menimpa data lama.")
         st.button("Simpan ke riwayat", on_click=simpan_perjalanan, key="simpan")
 
 # =====================================
@@ -1023,17 +1058,18 @@ with tab_riwayat:
                 data = json.load(berkas)
                 if not isinstance(data, list):
                     raise ValueError("Isi file harus berupa daftar perjalanan.")
-                ada = {(r["waktu"], r["nama"], r["total"]) for r in ss["riwayat"]}
-                baru = 0
+                baru = diperbarui = 0
                 for r in data:
                     if not isinstance(r, dict) or not KUNCI_WAJIB.issubset(r):
                         continue
-                    kunci = (r["waktu"], r["nama"], r["total"])
-                    if kunci not in ada:
+                    idx = cari_indeks(r["nama"])
+                    if idx is None:
                         ss["riwayat"].append(r)
-                        ada.add(kunci)
                         baru += 1
-                st.toast(f"{baru} perjalanan ditambahkan")
+                    elif ss["riwayat"][idx] != r:
+                        ss["riwayat"][idx] = r  # nama sama: timpa
+                        diperbarui += 1
+                st.toast(f"{baru} perjalanan baru, {diperbarui} diperbarui (menimpa nama yang sama)")
                 st.rerun()
             except Exception as err:
                 st.error(f"File tidak bisa dibaca: {err}")
