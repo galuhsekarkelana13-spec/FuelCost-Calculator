@@ -1,9 +1,12 @@
+import base64
+import io
 import json
 import math
 from datetime import datetime
 
 import pandas as pd
 import streamlit as st
+from PIL import Image
 
 try:
     from zoneinfo import ZoneInfo
@@ -12,9 +15,23 @@ try:
 except Exception:  # tzdata tidak tersedia
     ZONA = None
 
+NAMA_APP = "Tankie"
+TAGLINE = "Teman hitung bensinmu"
+
+# Logo (PNG 128 px) disematkan langsung agar aplikasi tidak bergantung pada file lain
+LOGO_PNG_B64 = (
+    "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"
+)
+LOGO_SVG = '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Logo Tankie"><defs><linearGradient id="tg" x1="0.1" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#f06aae"/><stop offset="1" stop-color="#7b3fd6"/></linearGradient></defs><path d="M32 3 C32 3 11 26 11 41 A21 21 0 0 0 53 41 C53 26 32 3 32 3 Z" fill="url(#tg)"/><path d="M21 27 Q25 19 31 14" stroke="#ffffff" stroke-opacity="0.6" stroke-width="3.2" stroke-linecap="round" fill="none"/><ellipse cx="24.5" cy="40" rx="2.7" ry="3.6" fill="#2a1040"/><ellipse cx="39.5" cy="40" rx="2.7" ry="3.6" fill="#2a1040"/><path d="M25 48 Q32 55 39 48" stroke="#2a1040" stroke-width="2.8" stroke-linecap="round" fill="none"/></svg>'
+
+try:
+    IKON = Image.open(io.BytesIO(base64.b64decode(LOGO_PNG_B64)))
+except Exception:
+    IKON = "⛽"
+
 st.set_page_config(
-    page_title="Ongkos Bensin | Kalkulator Biaya BBM",
-    page_icon="⛽",
+    page_title=f"{NAMA_APP} | Kalkulator Biaya BBM",
+    page_icon=IKON,
     layout="wide",
 )
 
@@ -293,6 +310,13 @@ st.markdown(
 .stApp h4 { font-size: 1.3rem; margin-top: 0.6rem; }
 .stApp [data-testid="stWidgetLabel"] p { font-weight: 600; font-size: 0.92rem; }
 
+/* Merek */
+.merek { display: flex; align-items: center; gap: 1rem; margin-bottom: 0.9rem; }
+.merek .logo { width: 68px; height: 68px; flex: none; filter: drop-shadow(0 6px 10px rgba(74, 29, 115, 0.25)); }
+.merek .logo svg { width: 100%; height: 100%; display: block; }
+.merek h1.judul { padding: 0 !important; line-height: 1.05; }
+.merek .tagline { font-family: 'Fraunces', serif; font-style: italic; color: var(--ungu); font-size: 1.05rem; margin-top: 0.15rem; }
+
 /* Judul */
 .judul {
     font-family: 'Unbounded', sans-serif;
@@ -300,15 +324,14 @@ st.markdown(
     font-size: clamp(1.9rem, 5.5vw, 3rem);
     line-height: 1.1;
     letter-spacing: -0.02em;
-    margin: 0 0 0.5rem;
+    margin: 0;
     color: var(--tinta);
 }
 .sublatar {
-    font-family: 'Fraunces', serif;
-    font-style: italic;
-    font-size: 1.2rem;
+    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-size: 1rem;
     color: var(--ungu);
-    max-width: 52ch;
+    max-width: 56ch;
     margin-bottom: 1.2rem;
 }
 
@@ -497,7 +520,11 @@ st.markdown(
 # =====================================
 # HEADER
 # =====================================
-st.markdown('<h1 class="judul">Ongkos Bensin</h1>', unsafe_allow_html=True)
+st.markdown(
+    f'<div class="merek"><div class="logo">{LOGO_SVG}</div>'
+    f'<div><h1 class="judul">{NAMA_APP}</h1><div class="tagline">{TAGLINE}</div></div></div>',
+    unsafe_allow_html=True,
+)
 st.markdown(
     '<div class="sublatar">Hitung biaya BBM dari satu kali jalan sampai rutinitas bulananmu. '
     "Angka berubah langsung saat kamu mengetik.</div>",
@@ -755,7 +782,7 @@ with tab_hitung:
                 unsafe_allow_html=True,
             )
 
-        ringkasan = "Ongkos Bensin - ringkasan perjalanan\n" + "\n".join(f"{k}: {v}" for k, v in baris)
+        ringkasan = f"{NAMA_APP} - ringkasan perjalanan\n" + "\n".join(f"{k}: {v}" for k, v in baris)
         if rutin:
             ringkasan += (
                 f"\nPer bulan ({ss['hari_bulan']} hari): {rupiah(h['total'] * ss['hari_bulan'])}"
@@ -767,7 +794,7 @@ with tab_hitung:
             st.code(ringkasan, language=None)
             st.download_button(
                 "Unduh sebagai teks", data=ringkasan,
-                file_name="ringkasan-biaya-bbm.txt", mime="text/plain",
+                file_name="tankie-ringkasan.txt", mime="text/plain",
             )
 
         st.markdown("#### Simpan perjalanan ini")
@@ -887,12 +914,12 @@ with tab_riwayat:
         with d1:
             st.download_button(
                 "Unduh CSV (untuk Excel)", data=df.to_csv(index=False).encode("utf-8-sig"),
-                file_name="riwayat-bbm.csv", mime="text/csv",
+                file_name="tankie-riwayat.csv", mime="text/csv",
             )
         with d2:
             st.download_button(
                 "Unduh cadangan (JSON)", data=json.dumps(riwayat, ensure_ascii=False, indent=2),
-                file_name="riwayat-bbm.json", mime="application/json",
+                file_name="tankie-riwayat.json", mime="application/json",
             )
 
     st.caption(
@@ -977,6 +1004,6 @@ with tab_panduan:
         )
 
 st.markdown(
-    '<div class="kaki">Ongkos Bensin. Hasil berupa perkiraan, bukan angka pasti.</div>',
+    f'<div class="kaki">{NAMA_APP}. Hasil berupa perkiraan, bukan angka pasti.</div>',
     unsafe_allow_html=True,
 )
