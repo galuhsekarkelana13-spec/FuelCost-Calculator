@@ -1,62 +1,89 @@
+import json
+import math
+from datetime import datetime
+
+import pandas as pd
 import streamlit as st
 
-# =====================================
-# KONFIGURASI HALAMAN
-# =====================================
+try:
+    from zoneinfo import ZoneInfo
+
+    ZONA = ZoneInfo("Asia/Jakarta")
+except Exception:  # tzdata tidak tersedia
+    ZONA = None
+
 st.set_page_config(
-    page_title="Kalkulator Biaya BBM",
+    page_title="Ongkos Bensin | Kalkulator Biaya BBM",
     page_icon="⛽",
-    layout="centered",
+    layout="wide",
 )
 
 # =====================================
-# DATA DEFAULT
+# DATA REFERENSI (semua angka adalah perkiraan awal dan bisa diedit)
 # =====================================
-# Konsumsi rata-rata (km per liter). Silakan sesuaikan dengan kendaraanmu.
-KONSUMSI_DEFAULT = {"Motor": 40.0, "Mobil": 12.0}
-
-# Harga hanyalah perkiraan awal. Harga BBM berubah, jadi selalu bisa diedit.
-HARGA_BBM = {
-    "Pertalite": 10000,
-    "Pertamax": 12500,
-    "Pertamax Turbo": 13500,
-    "Dexlite": 13500,
-    "Harga sendiri": 10000,
+# model: (konsumsi km/liter, kapasitas tangki liter)
+MODEL = {
+    "Motor": {
+        "Matic kecil (110 cc)": (50.0, 4.2),
+        "Matic 125-150 cc": (42.0, 5.5),
+        "Matic besar atau maxi (155 cc ke atas)": (37.0, 8.0),
+        "Bebek atau sport (150 cc)": (40.0, 10.0),
+        "Isi sendiri": (40.0, 6.0),
+    },
+    "Mobil": {
+        "City car (1.0-1.2 L)": (16.0, 33.0),
+        "Hatchback atau sedan (1.5 L)": (13.0, 40.0),
+        "MPV (1.5 L)": (12.0, 43.0),
+        "SUV atau MPV besar (2.0 L ke atas)": (9.0, 55.0),
+        "Isi sendiri": (12.0, 40.0),
+    },
 }
 
+# jenis BBM: (harga per liter, kg CO2 per liter)
+BBM = {
+    "Pertalite": (10000, 2.3),
+    "Pertamax": (12500, 2.3),
+    "Pertamax Turbo": (13500, 2.3),
+    "Dexlite": (13500, 2.7),
+    "Harga sendiri": (10000, 2.3),
+}
+
+# pengali konsumsi: makin besar makin boros
+LALU_LINTAS = {"Lancar": 0.95, "Normal": 1.0, "Padat": 1.15, "Macet parah": 1.3}
+FAKTOR_AC = 1.08
+FAKTOR_BAWAAN = 1.05
+
+MODEL_AWAL = "Matic kecil (110 cc)"
 DEFAULTS = {
     "kendaraan": "Motor",
+    "model": MODEL_AWAL,
     "jenis_bbm": "Pertalite",
+    "konsumsi": MODEL["Motor"][MODEL_AWAL][0],
+    "tangki": MODEL["Motor"][MODEL_AWAL][1],
+    "harga": BBM["Pertalite"][0],
     "jarak": 100.0,
-    "konsumsi": KONSUMSI_DEFAULT["Motor"],
-    "harga": HARGA_BBM["Pertalite"],
-    "perjalanan": "Satu arah",
+    "rute": "Satu arah",
+    "mode": "Sekali saja",
+    "hari_bulan": 22,
+    "lalu_lintas": "Normal",
+    "ac": False,
+    "bawaan": False,
     "biaya_lain": 0,
     "penumpang": 1,
+    "cadangan": 0,
+    "nama_trip": "",
 }
 
-for kunci, nilai in DEFAULTS.items():
-    st.session_state.setdefault(kunci, nilai)
+ss = st.session_state
+for _k, _v in DEFAULTS.items():
+    ss.setdefault(_k, _v)
+ss.setdefault("riwayat", [])
+ss.setdefault("hapus_idx", 0)
+ss.setdefault("yakin_hapus", False)
 
 
 # =====================================
-# CALLBACK
-# =====================================
-def ganti_kendaraan():
-    st.session_state["konsumsi"] = KONSUMSI_DEFAULT[st.session_state["kendaraan"]]
-
-
-def ganti_bbm():
-    st.session_state["harga"] = HARGA_BBM[st.session_state["jenis_bbm"]]
-
-
-def reset_semua():
-    for kunci, nilai in DEFAULTS.items():
-        st.session_state[kunci] = nilai
-
-
-# =====================================
-# FORMAT ANGKA GAYA INDONESIA (1.234,5)
+# FORMAT GAYA INDONESIA (1.234,5)
 # =====================================
 def angka(nilai: float, desimal: int = 0) -> str:
     teks = f"{nilai:,.{desimal}f}"
@@ -68,123 +95,282 @@ def rupiah(nilai: float) -> str:
 
 
 # =====================================
+# LOGIKA PERHITUNGAN
+# =====================================
+def hitung(jarak, pulang_pergi, konsumsi, harga, faktor=1.0, biaya_lain=0,
+           penumpang=1, co2=2.3, tangki=5.0, cadangan=0):
+    jarak_total = jarak * 2 if pulang_pergi else jarak
+    konsumsi_efektif = konsumsi / faktor
+    liter = jarak_total / konsumsi_efektif * (1 + cadangan / 100)
+    biaya_bbm = liter * harga
+    total = biaya_bbm + biaya_lain
+    return {
+        "jarak_total": jarak_total,
+        "konsumsi_efektif": konsumsi_efektif,
+        "liter": liter,
+        "biaya_bbm": biaya_bbm,
+        "total": total,
+        "per_orang": total / penumpang,
+        "per_km": biaya_bbm / jarak_total,
+        "co2": liter * co2,
+        "jarak_tangki": tangki * konsumsi_efektif,
+        "tangki_terpakai": liter / tangki,
+    }
+
+
+def faktor_boros(kendaraan):
+    f = LALU_LINTAS[ss["lalu_lintas"]]
+    if kendaraan == "Mobil" and ss["ac"]:
+        f *= FAKTOR_AC
+    if ss["bawaan"]:
+        f *= FAKTOR_BAWAAN
+    return f
+
+
+def ambil_parameter():
+    return {
+        "jarak": ss["jarak"],
+        "pulang_pergi": ss["rute"] == "Pulang-pergi",
+        "konsumsi": ss["konsumsi"],
+        "harga": ss["harga"],
+        "faktor": faktor_boros(ss["kendaraan"]),
+        "biaya_lain": ss["biaya_lain"],
+        "penumpang": ss["penumpang"],
+        "co2": BBM[ss["jenis_bbm"]][1],
+        "tangki": ss["tangki"],
+        "cadangan": ss["cadangan"],
+    }
+
+
+# =====================================
+# CALLBACK
+# =====================================
+def ganti_kendaraan():
+    ss["model"] = list(MODEL[ss["kendaraan"]])[0]
+    ganti_model()
+
+
+def ganti_model():
+    konsumsi, tangki = MODEL[ss["kendaraan"]][ss["model"]]
+    ss["konsumsi"] = konsumsi
+    ss["tangki"] = tangki
+
+
+def ganti_bbm():
+    if ss["jenis_bbm"] != "Harga sendiri":
+        ss["harga"] = BBM[ss["jenis_bbm"]][0]
+
+
+def reset_semua():
+    for k, v in DEFAULTS.items():
+        ss[k] = v
+
+
+def sekarang():
+    return datetime.now(ZONA).strftime("%Y-%m-%d %H:%M") if ZONA else datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+def simpan_perjalanan():
+    h = hitung(**ambil_parameter())
+    nama = ss["nama_trip"].strip() or f"Perjalanan {len(ss['riwayat']) + 1}"
+    ss["riwayat"].append({
+        "waktu": sekarang(),
+        "nama": nama,
+        "kendaraan": ss["kendaraan"],
+        "model": ss["model"],
+        "bbm": ss["jenis_bbm"],
+        "rute": ss["rute"],
+        "jarak": round(h["jarak_total"], 1),
+        "liter": round(h["liter"], 2),
+        "total": round(h["total"]),
+        "penumpang": ss["penumpang"],
+        "per_orang": round(h["per_orang"]),
+    })
+    ss["nama_trip"] = ""
+    st.toast(f"Tersimpan: {nama}")
+
+
+def hapus_terpilih():
+    idx = ss["hapus_idx"]
+    if 0 <= idx < len(ss["riwayat"]):
+        nama = ss["riwayat"].pop(idx)["nama"]
+        st.toast(f"Dihapus: {nama}")
+    ss["hapus_idx"] = 0
+
+
+def hapus_semua():
+    ss["riwayat"] = []
+    ss["hapus_idx"] = 0
+    ss["yakin_hapus"] = False
+    st.toast("Riwayat dikosongkan")
+
+
+# =====================================
 # TAMPILAN
 # =====================================
 st.markdown(
     """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Figtree:wght@400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,700;1,9..144,400&display=swap');
 
 :root {
     --tinta: #2a1040;
-    --ungu-tua: #4a1d73;
+    --ungu: #4a1d73;
     --magenta: #b8217f;
     --kaca: rgba(255, 255, 255, 0.55);
+    --garis: rgba(42, 16, 64, 0.16);
 }
 
-/* Latar: gradasi pink ke ungu */
 .stApp {
+    color-scheme: light;
     background: linear-gradient(145deg, #ffc4de 0%, #e9b3f2 45%, #a98ae8 100%);
     background-attachment: fixed;
+    color: var(--tinta);
 }
 [data-testid="stHeader"] { background: transparent; }
 #MainMenu, footer { visibility: hidden; }
+.block-container { padding-top: 2.2rem; max-width: 1120px; }
 
-.block-container { padding-top: 2.5rem; max-width: 640px; }
-
-html, body, .stApp, .stApp p, .stApp label, .stApp span, .stApp li {
-    font-family: 'Figtree', sans-serif;
+/* Font: hanya elemen teks. Jangan menyentuh span agar ikon Streamlit tidak rusak. */
+.stApp, .stApp p, .stApp label, .stApp li, .stApp button, .stApp input,
+.stApp textarea, .stApp [data-baseweb="select"] div, .stApp [data-testid="stMarkdownContainer"] {
+    font-family: 'Plus Jakarta Sans', sans-serif;
+}
+.stApp p, .stApp label, .stApp li, .stApp h1, .stApp h2, .stApp h3, .stApp h4,
+.stApp [data-testid="stWidgetLabel"] p, .stApp [data-testid="stMetricValue"],
+.stApp [data-testid="stMetricLabel"] p, .stApp [data-testid="stCaptionContainer"] {
     color: var(--tinta);
 }
+.stApp h3, .stApp h4 {
+    font-family: 'Fraunces', serif;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+}
+.stApp h4 { font-size: 1.3rem; margin-top: 0.6rem; }
+.stApp [data-testid="stWidgetLabel"] p { font-weight: 600; font-size: 0.92rem; }
 
 /* Judul */
 .judul {
-    font-family: 'Bricolage Grotesque', sans-serif;
-    font-weight: 800;
-    font-size: clamp(2rem, 7vw, 2.9rem);
-    line-height: 1.05;
+    font-family: 'Unbounded', sans-serif;
+    font-weight: 700;
+    font-size: clamp(1.9rem, 5.5vw, 3rem);
+    line-height: 1.1;
     letter-spacing: -0.02em;
+    margin: 0 0 0.5rem;
     color: var(--tinta);
-    margin: 0 0 0.6rem 0;
 }
 .sublatar {
-    font-size: 1.02rem;
-    color: var(--ungu-tua);
-    max-width: 46ch;
-    margin-bottom: 1.6rem;
+    font-family: 'Fraunces', serif;
+    font-style: italic;
+    font-size: 1.2rem;
+    color: var(--ungu);
+    max-width: 52ch;
+    margin-bottom: 1.2rem;
 }
 
-/* Panel input */
+/* Panel */
 [data-testid="stVerticalBlockBorderWrapper"] {
     background: var(--kaca);
-    border: 1px solid rgba(255, 255, 255, 0.7);
-    border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.75);
+    border-radius: 16px;
     backdrop-filter: blur(10px);
 }
 
-/* Kolom input */
-.stApp [data-baseweb="input"],
-.stApp [data-baseweb="select"] > div,
-.stApp [data-testid="stNumberInput"] input {
-    background-color: rgba(255, 255, 255, 0.85) !important;
+/* Input tetap terang walau browser memakai tema gelap */
+.stApp [data-baseweb="input"], .stApp [data-baseweb="base-input"],
+.stApp [data-baseweb="select"] > div {
+    background-color: rgba(255, 255, 255, 0.88) !important;
     color: var(--tinta) !important;
-    border-radius: 8px;
+    border-radius: 10px;
 }
-.stApp [data-testid="stWidgetLabel"] p { font-weight: 600; }
+.stApp input { color: var(--tinta) !important; -webkit-text-fill-color: var(--tinta) !important; }
+.stApp [data-testid="stNumberInput"] button {
+    background: rgba(255, 255, 255, 0.95) !important;
+    color: var(--ungu) !important;
+}
+.stApp [role="radiogroup"] label > div:first-child {
+    background-color: #fff !important;
+    border-color: var(--ungu) !important;
+}
+.stApp [role="radiogroup"] label:has(input:checked) > div:first-child {
+    background-color: var(--magenta) !important;
+    border-color: var(--magenta) !important;
+}
+
+/* Tab */
+.stApp button[data-baseweb="tab"] p { font-weight: 600; font-size: 1rem; color: var(--ungu); }
+.stApp button[data-baseweb="tab"][aria-selected="true"] p { color: var(--tinta); }
+.stApp [data-baseweb="tab-highlight"] { background-color: var(--magenta) !important; height: 3px; }
+.stApp [data-baseweb="tab-border"] { background-color: var(--garis) !important; }
 
 /* Tombol */
-.stButton > button, .stDownloadButton > button {
-    border-radius: 8px;
-    border: 1.5px solid var(--ungu-tua);
-    background: transparent;
-    color: var(--ungu-tua);
+.stApp .stButton > button, .stApp .stDownloadButton > button {
+    width: 100%;
+    border-radius: 10px;
+    border: 1.5px solid var(--ungu);
+    background: rgba(255, 255, 255, 0.5);
+    color: var(--ungu);
     font-weight: 600;
+    transition: background 0.15s, color 0.15s, transform 0.1s;
 }
-.stButton > button:hover, .stDownloadButton > button:hover {
-    background: var(--ungu-tua);
-    color: #fff;
-    border-color: var(--ungu-tua);
+.stApp .stButton > button:hover, .stApp .stDownloadButton > button:hover {
+    background: var(--ungu); color: #fff; border-color: var(--ungu);
 }
+.stApp .stButton > button:active { transform: scale(0.98); }
+.stApp .stButton > button:disabled { opacity: 0.45; }
 .stApp :focus-visible { outline: 3px solid var(--magenta) !important; outline-offset: 2px; }
 
-/* Hasil utama: satu-satunya blok gelap, jadi pusat perhatian */
+/* Expander */
+.stApp [data-testid="stExpander"] details {
+    background: rgba(255, 255, 255, 0.45);
+    border: 1px solid rgba(255, 255, 255, 0.75);
+    border-radius: 12px;
+}
+.stApp [data-testid="stExpander"] summary p { font-weight: 600; }
+
+/* Blok hasil: satu-satunya blok gelap, jadi pusat perhatian */
 .hasil {
     background: var(--tinta);
-    border-radius: 14px;
-    padding: 1.6rem 1.6rem 1.4rem;
-    margin: 1.4rem 0 1rem;
+    border-radius: 18px;
+    padding: 1.5rem 1.5rem 1.2rem;
+    margin-bottom: 1rem;
 }
-.hasil .label { color: #e9c9f7; font-size: 0.95rem; }
+.hasil .label { color: #e9c9f7 !important; font-size: 0.95rem; }
 .hasil .nilai {
-    font-family: 'Bricolage Grotesque', sans-serif;
-    font-weight: 800;
-    font-size: clamp(2.1rem, 9vw, 3.4rem);
-    letter-spacing: -0.02em;
-    color: #ffffff;
-    line-height: 1.1;
-    margin: 0.2rem 0 0.8rem;
-}
-.hasil .turunan { color: #f7d9ff; font-size: 0.95rem; }
-.hasil .turunan b { color: #ffffff; font-weight: 600; }
-
-/* Rincian */
-.rincian { margin-top: 0.4rem; }
-.rincian .baris {
-    display: flex;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.55rem 0;
-    border-bottom: 1px solid rgba(42, 16, 64, 0.18);
-}
-.rincian .baris span:first-child { color: var(--ungu-tua); }
-.rincian .baris span:last-child { font-weight: 600; text-align: right; }
-
-.catatan { font-size: 0.88rem; color: var(--ungu-tua); margin-top: 1rem; }
-.stApp h3 {
-    font-family: 'Bricolage Grotesque', sans-serif;
+    font-family: 'Unbounded', sans-serif;
     font-weight: 700;
-    color: var(--tinta);
+    font-size: clamp(1.8rem, 5vw, 2.7rem);
+    color: #ffffff !important;
+    line-height: 1.15;
+    margin: 0.3rem 0 1rem;
+    word-break: break-word;
 }
+.hasil .statistik { display: flex; gap: 1.4rem; flex-wrap: wrap; }
+.hasil .statistik div { min-width: 6.5rem; }
+.hasil .statistik .k { color: #e9c9f7 !important; font-size: 0.8rem; }
+.hasil .statistik .v { color: #ffffff !important; font-weight: 700; font-size: 1.05rem; }
+
+/* Indikator tangki */
+.tangki { margin: 0 0 1rem; }
+.tangki .teks { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.9rem; margin-bottom: 0.35rem; }
+.tangki .teks b { color: var(--tinta); }
+.tangki .jalur { height: 14px; border-radius: 99px; background: rgba(42, 16, 64, 0.16); overflow: hidden; }
+.tangki .isi { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #e0479e, #7b3fd6); transition: width 0.5s ease; }
+
+/* Rutin */
+.rutin { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.6rem; margin-bottom: 1rem; }
+.rutin div { background: rgba(255,255,255,0.6); border-radius: 12px; padding: 0.7rem 0.8rem; }
+.rutin .k { font-size: 0.78rem; color: var(--ungu) !important; }
+.rutin .v { font-weight: 700; color: var(--tinta) !important; font-size: 0.98rem; }
+
+/* Wawasan dan rincian */
+.wawasan { margin: 0 0 0.8rem 1.1rem; padding: 0; font-size: 0.93rem; color: var(--tinta); }
+.wawasan li { margin-bottom: 0.35rem; }
+.baris { display: flex; justify-content: space-between; gap: 1rem; padding: 0.5rem 0; border-bottom: 1px solid var(--garis); font-size: 0.93rem; }
+.baris span:first-child { color: var(--ungu); }
+.baris span:last-child { font-weight: 600; text-align: right; }
+.catatan { font-size: 0.85rem; color: var(--ungu); }
+.kaki { text-align: center; font-size: 0.85rem; color: var(--ungu); margin-top: 2rem; }
 </style>
 """,
     unsafe_allow_html=True,
@@ -193,157 +379,413 @@ html, body, .stApp, .stApp p, .stApp label, .stApp span, .stApp li {
 # =====================================
 # HEADER
 # =====================================
-st.markdown('<h1 class="judul">Berapa biaya bensin perjalananmu?</h1>', unsafe_allow_html=True)
+st.markdown('<h1 class="judul">Ongkos Bensin</h1>', unsafe_allow_html=True)
 st.markdown(
-    '<div class="sublatar">Isi jarak, konsumsi, dan harga BBM. '
-    "Hasilnya langsung diperbarui saat kamu mengubah angka.</div>",
+    '<div class="sublatar">Hitung biaya BBM dari satu kali jalan sampai rutinitas bulananmu. '
+    "Angka berubah langsung saat kamu mengetik.</div>",
     unsafe_allow_html=True,
 )
 
+tab_hitung, tab_banding, tab_riwayat, tab_panduan = st.tabs(
+    ["Hitung", "Bandingkan", "Riwayat", "Panduan"]
+)
+
 # =====================================
-# INPUT
+# TAB HITUNG
 # =====================================
-with st.container(border=True):
-    kol_a, kol_b = st.columns(2)
-    with kol_a:
-        st.selectbox(
-            "Kendaraan",
-            list(KONSUMSI_DEFAULT),
-            key="kendaraan",
-            on_change=ganti_kendaraan,
+with tab_hitung:
+    kiri, kanan = st.columns([1.05, 1], gap="large")
+
+    # ---------- INPUT ----------
+    with kiri:
+        with st.container(border=True):
+            st.markdown("#### Kendaraan")
+            a, b = st.columns(2)
+            with a:
+                st.radio(
+                    "Jenis kendaraan", list(MODEL), horizontal=True,
+                    key="kendaraan", on_change=ganti_kendaraan,
+                )
+            with b:
+                st.selectbox(
+                    "Kelas kendaraan", list(MODEL[ss["kendaraan"]]),
+                    key="model", on_change=ganti_model,
+                )
+            c, d = st.columns(2)
+            with c:
+                st.number_input(
+                    "Konsumsi BBM (km per liter)", min_value=0.1, step=0.5,
+                    format="%.1f", key="konsumsi",
+                    help="Angka awal hanya rata-rata kelas kendaraan. Isi sesuai kendaraanmu, "
+                         "contoh: 40 berarti 1 liter cukup untuk 40 km.",
+                )
+            with d:
+                st.number_input(
+                    "Kapasitas tangki (liter)", min_value=0.5, step=0.5,
+                    format="%.1f", key="tangki",
+                )
+            e, f = st.columns(2)
+            with e:
+                st.selectbox("Jenis BBM", list(BBM), key="jenis_bbm", on_change=ganti_bbm)
+            with f:
+                st.number_input(
+                    "Harga per liter (Rp)", min_value=0, step=500, key="harga",
+                    help="Harga awal hanya perkiraan. Cek harga terbaru di SPBU atau aplikasi MyPertamina.",
+                )
+
+            st.markdown("#### Perjalanan")
+            st.number_input("Jarak sekali jalan (km)", min_value=0.1, step=1.0, format="%.1f", key="jarak")
+            g, h_ = st.columns(2)
+            with g:
+                st.radio("Rute", ["Satu arah", "Pulang-pergi"], horizontal=True, key="rute")
+            with h_:
+                st.radio("Frekuensi", ["Sekali saja", "Rutin"], horizontal=True, key="mode")
+            if ss["mode"] == "Rutin":
+                st.slider("Hari perjalanan per bulan", 1, 31, key="hari_bulan")
+
+            st.markdown("#### Kondisi di jalan")
+            st.radio(
+                "Lalu lintas", list(LALU_LINTAS), horizontal=True, key="lalu_lintas",
+                help="Macet membuat konsumsi lebih boros. Pengaruhnya dihitung sebagai pengali konsumsi.",
+            )
+            i, j = st.columns(2)
+            with i:
+                if ss["kendaraan"] == "Mobil":
+                    st.toggle("AC menyala", key="ac")
+            with j:
+                st.toggle("Bawaan atau penumpang berat", key="bawaan")
+
+            with st.expander("Biaya lain, patungan, dan cadangan"):
+                st.number_input("Tol, parkir, atau biaya lain (Rp)", min_value=0, step=5000, key="biaya_lain")
+                st.number_input("Jumlah orang yang patungan", min_value=1, max_value=50, step=1, key="penumpang")
+                st.slider(
+                    "Cadangan BBM (%)", 0, 30, key="cadangan",
+                    help="Tambahan untuk jaga-jaga: salah jalan, putar balik, atau mesin menyala saat diam.",
+                )
+
+            st.button("Kembalikan ke awal", on_click=reset_semua, key="reset")
+
+    # ---------- HASIL ----------
+    p = ambil_parameter()
+    h = hitung(**p)
+    rutin = ss["mode"] == "Rutin"
+
+    with kanan:
+        kolom_ketiga = (
+            ("Per orang", rupiah(h["per_orang"]))
+            if ss["penumpang"] > 1
+            else ("Emisi CO₂", f"{angka(h['co2'], 1)} kg")
         )
-    with kol_b:
-        st.selectbox(
-            "Jenis BBM",
-            list(HARGA_BBM),
-            key="jenis_bbm",
-            on_change=ganti_bbm,
+        st.markdown(
+            '<div class="hasil" role="status">'
+            f'<div class="label">Perkiraan total biaya {"per perjalanan" if rutin else ""}</div>'
+            f'<div class="nilai">{rupiah(h["total"])}</div>'
+            '<div class="statistik">'
+            f'<div><div class="k">BBM dibutuhkan</div><div class="v">{angka(h["liter"], 2)} liter</div></div>'
+            f'<div><div class="k">Biaya BBM per km</div><div class="v">{rupiah(h["per_km"])}</div></div>'
+            f'<div><div class="k">{kolom_ketiga[0]}</div><div class="v">{kolom_ketiga[1]}</div></div>'
+            "</div></div>",
+            unsafe_allow_html=True,
         )
 
-    st.number_input(
-        "Jarak (km)",
-        min_value=0.1,
-        step=1.0,
-        format="%.1f",
-        key="jarak",
+        if rutin:
+            bulan = h["total"] * ss["hari_bulan"]
+            st.markdown(
+                '<div class="rutin">'
+                f'<div><div class="k">Per hari</div><div class="v">{rupiah(h["total"])}</div></div>'
+                f'<div><div class="k">Per bulan ({ss["hari_bulan"]} hari)</div><div class="v">{rupiah(bulan)}</div></div>'
+                f'<div><div class="k">Per tahun</div><div class="v">{rupiah(bulan * 12)}</div></div>'
+                "</div>",
+                unsafe_allow_html=True,
+            )
+
+        pct = min(h["tangki_terpakai"], 1.0) * 100
+        if h["tangki_terpakai"] <= 1:
+            ket_tangki = f"<b>{angka(h['tangki_terpakai'] * 100)}%</b> dari satu tangki"
+        else:
+            ket_tangki = f"<b>{angka(h['tangki_terpakai'], 1)} kali</b> isi tangki penuh"
+        st.markdown(
+            '<div class="tangki">'
+            f'<div class="teks"><span>{ket_tangki}</span>'
+            f'<span>Jangkauan 1 tangki: <b>{angka(h["jarak_tangki"])} km</b></span></div>'
+            f'<div class="jalur"><div class="isi" style="width:{pct:.0f}%"></div></div>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
+
+        # Wawasan berdasarkan data
+        wawasan = []
+        dasar = hitung(**{**p, "faktor": 1.0})
+        selisih = h["biaya_bbm"] - dasar["biaya_bbm"]
+        if selisih > 1:
+            wawasan.append(
+                f"Kondisi jalan dan bawaan menambah biaya BBM sekitar <b>{rupiah(selisih)}</b> "
+                "dibanding konsumsi rata-rata."
+            )
+        elif selisih < -1:
+            wawasan.append(
+                f"Lalu lintas lancar menghemat sekitar <b>{rupiah(-selisih)}</b> dibanding konsumsi rata-rata."
+            )
+        if ss["penumpang"] > 1:
+            wawasan.append(f"Dibagi {ss['penumpang']} orang, tiap orang membayar <b>{rupiah(h['per_orang'])}</b>.")
+        if rutin:
+            wawasan.append(
+                f"Kalau rutin {ss['hari_bulan']} hari sebulan, biaya setahun bisa mencapai "
+                f"<b>{rupiah(h['total'] * ss['hari_bulan'] * 12)}</b>."
+            )
+        wawasan.append(f"Perjalanan ini melepas sekitar <b>{angka(h['co2'], 1)} kg</b> CO₂ (perkiraan kasar).")
+        st.markdown(
+            "<ul class='wawasan'>" + "".join(f"<li>{w}</li>" for w in wawasan) + "</ul>",
+            unsafe_allow_html=True,
+        )
+
+        # Peringatan masukan tidak wajar
+        if ss["harga"] == 0:
+            st.warning("Harga BBM masih Rp 0, jadi biaya bensin dihitung nol.")
+        if ss["kendaraan"] == "Motor" and ss["konsumsi"] > 80:
+            st.warning("Konsumsi di atas 80 km/liter tidak lazim untuk motor. Periksa lagi angkanya.")
+        if ss["kendaraan"] == "Mobil" and ss["konsumsi"] > 35:
+            st.warning("Konsumsi di atas 35 km/liter tidak lazim untuk mobil BBM. Periksa lagi angkanya.")
+        if h["jarak_total"] > 3000:
+            st.info("Jarak sangat jauh. Pertimbangkan tambahan biaya penginapan dan servis di perjalanan.")
+
+        # Rincian
+        baris = [
+            ("Kendaraan", f"{ss['kendaraan']}, {ss['model']}"),
+            ("Rute", ss["rute"]),
+            ("Total jarak", f"{angka(h['jarak_total'], 1)} km"),
+            ("Konsumsi awal", f"{angka(ss['konsumsi'], 1)} km/liter"),
+            ("Konsumsi setelah penyesuaian", f"{angka(h['konsumsi_efektif'], 1)} km/liter"),
+            ("Cadangan", f"{ss['cadangan']}%"),
+            ("Kebutuhan BBM", f"{angka(h['liter'], 2)} liter"),
+            (f"Harga {ss['jenis_bbm']}", f"{rupiah(ss['harga'])}/liter"),
+            ("Biaya BBM", rupiah(h["biaya_bbm"])),
+        ]
+        if ss["biaya_lain"] > 0:
+            baris.append(("Tol, parkir, dan lainnya", rupiah(ss["biaya_lain"])))
+        baris.append(("Total", rupiah(h["total"])))
+        if ss["penumpang"] > 1:
+            baris.append((f"Per orang ({ss['penumpang']} orang)", rupiah(h["per_orang"])))
+
+        with st.expander("Rincian perhitungan"):
+            st.markdown(
+                "".join(f'<div class="baris"><span>{k}</span><span>{v}</span></div>' for k, v in baris),
+                unsafe_allow_html=True,
+            )
+
+        ringkasan = "Ongkos Bensin - ringkasan perjalanan\n" + "\n".join(f"{k}: {v}" for k, v in baris)
+        if rutin:
+            ringkasan += (
+                f"\nPer bulan ({ss['hari_bulan']} hari): {rupiah(h['total'] * ss['hari_bulan'])}"
+                f"\nPer tahun: {rupiah(h['total'] * ss['hari_bulan'] * 12)}"
+            )
+        ringkasan += "\nCatatan: hasil adalah perkiraan."
+
+        with st.expander("Salin atau unduh ringkasan"):
+            st.code(ringkasan, language=None)
+            st.download_button(
+                "Unduh sebagai teks", data=ringkasan,
+                file_name="ringkasan-biaya-bbm.txt", mime="text/plain",
+            )
+
+        st.markdown("#### Simpan perjalanan ini")
+        st.text_input(
+            "Nama perjalanan", key="nama_trip", placeholder="Contoh: Jakarta ke Bandung",
+        )
+        st.button("Simpan ke riwayat", on_click=simpan_perjalanan, key="simpan")
+
+# =====================================
+# TAB BANDINGKAN
+# =====================================
+with tab_banding:
+    st.caption(
+        "Perbandingan memakai jarak, rute, dan kondisi jalan yang kamu isi di tab Hitung. "
+        "Hanya biaya BBM yang dibandingkan; tol dan parkir tidak ikut."
     )
+    kol1, kol2 = st.columns(2, gap="large")
 
-    kol_c, kol_d = st.columns(2)
-    with kol_c:
-        st.number_input(
-            "Konsumsi BBM (km per liter)",
-            min_value=0.1,
-            step=0.5,
-            format="%.1f",
-            key="konsumsi",
-            help="Contoh: 40 berarti 1 liter bensin cukup untuk 40 km.",
+    with kol1:
+        st.markdown("#### Jenis BBM")
+        baris_bbm = []
+        for nama, (hrg, co2) in BBM.items():
+            if nama == "Harga sendiri":
+                continue
+            hasil = hitung(**{**p, "harga": hrg, "co2": co2})
+            baris_bbm.append({"BBM": nama, "Harga per liter": rupiah(hrg),
+                              "Biaya BBM": hasil["biaya_bbm"]})
+        df_bbm = pd.DataFrame(baris_bbm)
+        termurah = df_bbm.loc[df_bbm["Biaya BBM"].idxmin()]
+        termahal = df_bbm.loc[df_bbm["Biaya BBM"].idxmax()]
+        st.bar_chart(df_bbm.set_index("BBM")["Biaya BBM"], color="#b8217f")
+        tampil = df_bbm.assign(**{"Biaya BBM": df_bbm["Biaya BBM"].map(rupiah)})
+        st.dataframe(tampil, hide_index=True)
+        st.markdown(
+            f"Selisih <b>{termurah['BBM']}</b> dengan <b>{termahal['BBM']}</b> untuk perjalanan ini: "
+            f"<b>{rupiah(termahal['Biaya BBM'] - termurah['Biaya BBM'])}</b>.",
+            unsafe_allow_html=True,
         )
-    with kol_d:
-        st.number_input(
-            "Harga BBM per liter (Rp)",
-            min_value=0,
-            step=500,
-            key="harga",
-            help="Harga awal hanya perkiraan. Sesuaikan dengan harga di SPBU.",
+        st.caption(
+            "Konsumsi dianggap sama untuk semua BBM, padahal BBM beroktan lebih tinggi kadang sedikit "
+            "lebih irit. Dexlite hanya untuk mesin diesel; ikuti anjuran pabrikan kendaraanmu."
         )
 
-    st.radio(
-        "Rute",
-        ["Satu arah", "Pulang-pergi"],
-        horizontal=True,
-        key="perjalanan",
+    with kol2:
+        st.markdown("#### Kelas kendaraan")
+        baris_kendaraan = []
+        for kat, daftar in MODEL.items():
+            for nama, (kons, _t) in daftar.items():
+                if nama == "Isi sendiri":
+                    continue
+                hasil = hitung(**{**p, "konsumsi": kons, "faktor": faktor_boros(kat)})
+                baris_kendaraan.append({"Kendaraan": f"{kat}: {nama}", "Konsumsi": f"{angka(kons)} km/l",
+                                        "Biaya BBM": hasil["biaya_bbm"]})
+        df_k = pd.DataFrame(baris_kendaraan).sort_values("Biaya BBM")
+        st.bar_chart(df_k.set_index("Kendaraan")["Biaya BBM"], color="#7b3fd6")
+        st.dataframe(df_k.assign(**{"Biaya BBM": df_k["Biaya BBM"].map(rupiah)}), hide_index=True)
+        irit, boros = df_k.iloc[0], df_k.iloc[-1]
+        st.markdown(
+            f"Paling hemat: <b>{irit['Kendaraan']}</b> ({rupiah(irit['Biaya BBM'])}). "
+            f"Paling boros: <b>{boros['Kendaraan']}</b> ({rupiah(boros['Biaya BBM'])}).",
+            unsafe_allow_html=True,
+        )
+        st.caption("Memakai konsumsi rata-rata tiap kelas. Hasil nyata bergantung pada kendaraan dan cara mengemudi.")
+
+# =====================================
+# TAB RIWAYAT
+# =====================================
+KUNCI_WAJIB = {"waktu", "nama", "kendaraan", "bbm", "jarak", "liter", "total"}
+
+with tab_riwayat:
+    riwayat = ss["riwayat"]
+    if not riwayat:
+        st.info("Belum ada perjalanan tersimpan. Isi data di tab Hitung, lalu pilih Simpan ke riwayat.")
+    else:
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Perjalanan", angka(len(riwayat)))
+        m2.metric("Total biaya", rupiah(sum(r["total"] for r in riwayat)))
+        m3.metric("Total jarak", f"{angka(sum(r['jarak'] for r in riwayat), 1)} km")
+
+        df = pd.DataFrame(riwayat)
+        df_tampil = pd.DataFrame({
+            "Waktu": df["waktu"],
+            "Nama": df["nama"],
+            "Kendaraan": df["kendaraan"],
+            "BBM": df["bbm"],
+            "Jarak (km)": df["jarak"],
+            "Liter": df["liter"],
+            "Total": df["total"].map(rupiah),
+        })
+        st.dataframe(df_tampil, hide_index=True)
+
+        if len(riwayat) >= 2:
+            grafik = pd.Series(
+                [r["total"] for r in riwayat],
+                index=[f"{i + 1}. {r['nama']}" for i, r in enumerate(riwayat)],
+            )
+            st.markdown("#### Perbandingan biaya antar perjalanan")
+            st.bar_chart(grafik, color="#b8217f")
+
+        st.markdown("#### Kelola")
+        pilih, aksi = st.columns([2, 1])
+        with pilih:
+            st.selectbox(
+                "Pilih perjalanan", range(len(riwayat)), key="hapus_idx",
+                format_func=lambda i: f"{i + 1}. {riwayat[i]['nama']} ({rupiah(riwayat[i]['total'])})",
+            )
+        with aksi:
+            st.write("")
+            st.button("Hapus yang dipilih", on_click=hapus_terpilih)
+        yakin, kosong = st.columns([2, 1])
+        with yakin:
+            st.checkbox("Saya yakin ingin menghapus semua riwayat", key="yakin_hapus")
+        with kosong:
+            st.button("Kosongkan riwayat", on_click=hapus_semua, disabled=not ss["yakin_hapus"])
+
+        d1, d2 = st.columns(2)
+        with d1:
+            st.download_button(
+                "Unduh CSV (untuk Excel)", data=df.to_csv(index=False).encode("utf-8-sig"),
+                file_name="riwayat-bbm.csv", mime="text/csv",
+            )
+        with d2:
+            st.download_button(
+                "Unduh cadangan (JSON)", data=json.dumps(riwayat, ensure_ascii=False, indent=2),
+                file_name="riwayat-bbm.json", mime="application/json",
+            )
+
+    st.caption(
+        "Riwayat hanya tersimpan selama sesi browser ini. Unduh cadangan JSON agar bisa dipulihkan nanti."
     )
+    with st.expander("Pulihkan riwayat dari file cadangan"):
+        berkas = st.file_uploader("File cadangan (.json)", type=["json"], key="unggah")
+        if berkas is not None and st.button("Gabungkan ke riwayat", key="gabung"):
+            try:
+                data = json.load(berkas)
+                if not isinstance(data, list):
+                    raise ValueError("Isi file harus berupa daftar perjalanan.")
+                ada = {(r["waktu"], r["nama"], r["total"]) for r in ss["riwayat"]}
+                baru = 0
+                for r in data:
+                    if not isinstance(r, dict) or not KUNCI_WAJIB.issubset(r):
+                        continue
+                    kunci = (r["waktu"], r["nama"], r["total"])
+                    if kunci not in ada:
+                        ss["riwayat"].append(r)
+                        ada.add(kunci)
+                        baru += 1
+                st.toast(f"{baru} perjalanan ditambahkan")
+                st.rerun()
+            except Exception as err:
+                st.error(f"File tidak bisa dibaca: {err}")
 
-    with st.expander("Biaya lain dan patungan"):
-        st.number_input(
-            "Tol, parkir, atau biaya lain (Rp)",
-            min_value=0,
-            step=5000,
-            key="biaya_lain",
+# =====================================
+# TAB PANDUAN
+# =====================================
+with tab_panduan:
+    with st.expander("Cara memakai", expanded=True):
+        st.markdown(
+            "1. Di tab **Hitung**, pilih jenis dan kelas kendaraan. Konsumsi serta kapasitas tangki terisi otomatis.\n"
+            "2. Isi jarak, pilih satu arah atau pulang-pergi, lalu atur kondisi lalu lintas.\n"
+            "3. Hasil di sisi kanan berubah langsung. Pilih **Rutin** untuk melihat biaya bulanan dan tahunan.\n"
+            "4. Buka **Bandingkan** untuk melihat BBM atau kendaraan mana yang lebih hemat.\n"
+            "5. Simpan perjalanan ke **Riwayat**, lalu unduh cadangannya kalau mau dipakai lagi nanti."
         )
-        st.number_input(
-            "Jumlah orang yang patungan",
-            min_value=1,
-            max_value=50,
-            step=1,
-            key="penumpang",
+
+    with st.expander("Asumsi perhitungan"):
+        st.markdown(
+            "Rumus dasar: `liter = jarak total / konsumsi yang disesuaikan`, lalu `biaya = liter x harga + biaya lain`."
+        )
+        asumsi = pd.DataFrame(
+            [{"Kondisi": k, "Pengali konsumsi": f"{v}x"} for k, v in LALU_LINTAS.items()]
+            + [
+                {"Kondisi": "AC menyala (mobil)", "Pengali konsumsi": f"{FAKTOR_AC}x"},
+                {"Kondisi": "Bawaan atau penumpang berat", "Pengali konsumsi": f"{FAKTOR_BAWAAN}x"},
+            ]
+        )
+        st.dataframe(asumsi, hide_index=True)
+        st.caption(
+            "Pengali, konsumsi kelas kendaraan, dan harga BBM adalah perkiraan awal, bukan data resmi. "
+            "Semuanya bisa kamu ubah. Emisi dihitung kasar dengan 2,3 kg CO₂ per liter bensin "
+            "dan 2,7 kg per liter solar."
         )
 
-# =====================================
-# PERHITUNGAN
-# =====================================
-s = st.session_state
-jarak_total = s["jarak"] * 2 if s["perjalanan"] == "Pulang-pergi" else s["jarak"]
-liter = jarak_total / s["konsumsi"]
-biaya_bbm = liter * s["harga"]
-total = biaya_bbm + s["biaya_lain"]
-per_orang = total / s["penumpang"]
-per_km = biaya_bbm / jarak_total
+    with st.expander("Tips hemat BBM"):
+        st.markdown(
+            "- Jaga tekanan ban sesuai anjuran pabrikan.\n"
+            "- Berkendara dengan kecepatan stabil dan hindari gas atau rem mendadak.\n"
+            "- Servis berkala: filter udara, busi, dan oli yang baik membantu efisiensi.\n"
+            "- Kurangi barang bawaan yang tidak perlu.\n"
+            "- Berangkat di luar jam macet jika bisa.\n"
+            "- Matikan mesin saat berhenti lama."
+        )
 
-# =====================================
-# HASIL
-# =====================================
-turunan = f"BBM <b>{angka(liter, 2)} liter</b> untuk <b>{angka(jarak_total, 1)} km</b>"
-if s["penumpang"] > 1:
-    turunan += f" &nbsp;|&nbsp; Per orang <b>{rupiah(per_orang)}</b>"
+    with st.expander("Keterbatasan"):
+        st.markdown(
+            "Hasil hanya perkiraan. Biaya nyata dipengaruhi kondisi mesin, medan, cuaca, gaya mengemudi, "
+            "dan perubahan harga BBM. Aplikasi ini tidak menyimpan datamu di server."
+        )
 
 st.markdown(
-    f"""
-    <div class="hasil" role="status">
-        <div class="label">Perkiraan total biaya</div>
-        <div class="nilai">{rupiah(total)}</div>
-        <div class="turunan">{turunan}</div>
-    </div>
-    """,
+    '<div class="kaki">Ongkos Bensin. Hasil berupa perkiraan, bukan angka pasti.</div>',
     unsafe_allow_html=True,
 )
-
-if s["harga"] == 0:
-    st.warning("Harga BBM masih Rp 0, jadi biaya bensin dihitung nol.")
-
-st.subheader("Rincian")
-
-baris = [
-    ("Kendaraan", s["kendaraan"]),
-    ("Rute", s["perjalanan"]),
-    ("Total jarak", f"{angka(jarak_total, 1)} km"),
-    ("Konsumsi BBM", f"{angka(s['konsumsi'], 1)} km/liter"),
-    ("Kebutuhan BBM", f"{angka(liter, 2)} liter"),
-    (f"Harga {s['jenis_bbm']}", f"{rupiah(s['harga'])}/liter"),
-    ("Biaya BBM", rupiah(biaya_bbm)),
-    ("Biaya BBM per km", rupiah(per_km)),
-]
-if s["biaya_lain"] > 0:
-    baris.append(("Tol, parkir, dan lainnya", rupiah(s["biaya_lain"])))
-baris.append(("Total", rupiah(total)))
-if s["penumpang"] > 1:
-    baris.append((f"Per orang ({s['penumpang']} orang)", rupiah(per_orang)))
-
-html_baris = "".join(
-    f'<div class="baris"><span>{k}</span><span>{v}</span></div>' for k, v in baris
-)
-st.markdown(f'<div class="rincian">{html_baris}</div>', unsafe_allow_html=True)
-
-st.markdown(
-    '<div class="catatan">Ini hanya perkiraan. Biaya sebenarnya bisa berbeda '
-    "tergantung kondisi kendaraan, kemacetan, dan gaya berkendara.</div>",
-    unsafe_allow_html=True,
-)
-
-# =====================================
-# AKSI
-# =====================================
-ringkasan = "\n".join(f"{k}: {v}" for k, v in baris)
-
-st.write("")
-kol_x, kol_y = st.columns(2)
-with kol_x:
-    st.download_button(
-        "Unduh ringkasan",
-        data=ringkasan,
-        file_name="estimasi-biaya-bbm.txt",
-        mime="text/plain",
-        use_container_width=True,
-    )
-with kol_y:
-    st.button("Kembalikan ke awal", on_click=reset_semua, use_container_width=True)
