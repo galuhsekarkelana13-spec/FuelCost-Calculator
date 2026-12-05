@@ -93,6 +93,9 @@ DEFAULTS = {
     "bantu_metode": "Dari kebiasaan isi bensin (paling mudah)",
     "bantu_cara_jarak": "Saya tahu jaraknya langsung",
     "bantu_km": 150.0,
+    "bantu_rute_km": 10.0,
+    "bantu_rute_kali": 2,
+    "bantu_rute_hari": 5,
     "bantu_odo_awal": 12000,
     "bantu_odo_akhir": 12150,
     "bantu_satuan": "Liter",
@@ -110,7 +113,8 @@ M_DASH = "Dari angka di dashboard"
 METODE_BANTU = [M_BIASA, M_PENUH, M_DASH]
 J_LANGSUNG = "Saya tahu jaraknya langsung"
 J_DUA = "Saya catat dua angka km (tidak saya reset)"
-CARA_JARAK = [J_LANGSUNG, J_DUA]
+J_PERKIRAAN = "Saya tidak tahu, bantu perkirakan dari rute harian"
+CARA_JARAK = [J_LANGSUNG, J_PERKIRAAN, J_DUA]
 
 ss = st.session_state
 for _k, _v in DEFAULTS.items():
@@ -198,6 +202,8 @@ def konsumsi_dari_bantuan():
     if metode == M_PENUH:
         if ss["bantu_cara_jarak"] == J_LANGSUNG:
             km = ss["bantu_km"]
+        elif ss["bantu_cara_jarak"] == J_PERKIRAAN:
+            km = ss["bantu_rute_km"] * ss["bantu_rute_kali"] * ss["bantu_rute_hari"]
         else:
             km = ss["bantu_odo_akhir"] - ss["bantu_odo_awal"]
             if km <= 0:
@@ -686,8 +692,26 @@ with tab_hitung:
                                  "Kalau tidak direset, boleh perkiraan: jarak per hari dikali jumlah hari, "
                                  "atau jarak rute dari Google Maps.",
                         )
+                    elif ss["bantu_cara_jarak"] == J_PERKIRAAN:
+                        st.caption(
+                            "Cukup perkirakan jarak rute yang biasa kamu tempuh. Jarak bisa dilihat di Google Maps. "
+                            "Hasilnya hanya sebagus perkiraanmu, tapi jauh lebih baik daripada menebak konsumsi."
+                        )
+                        r1, r2, r3 = st.columns(3)
+                        with r1:
+                            st.number_input("Jarak sekali jalan (km)", min_value=0.5, step=1.0, format="%.2f", key="bantu_rute_km")
+                        with r2:
+                            st.number_input("Berapa kali jalan per hari", min_value=1, max_value=20, step=1, key="bantu_rute_kali",
+                                            help="Berangkat dan pulang dihitung 2 kali.")
+                        with r3:
+                            st.number_input("Berapa hari dipakai", min_value=1, max_value=60, step=1, key="bantu_rute_hari",
+                                            help="Sejak isi penuh pertama sampai isi penuh kedua.")
+                        st.caption(
+                            f"Berarti sekitar {angka(ss['bantu_rute_km'] * ss['bantu_rute_kali'] * ss['bantu_rute_hari'], 1)} km "
+                            "yang ditempuh di antara dua isi penuh itu."
+                        )
                     else:
-                        st.caption("Pilih ini kalau angka kilometer di dashboard tidak kamu reset. Catat angkanya di dua waktu isi penuh.")
+                        st.caption("Pilih ini kalau angka kilometer di dashboard tidak kamu reset. Belum punya catatan? Mulai dari sekarang: catat angka km saat kamu isi penuh berikutnya, lalu catat lagi saat isi penuh sesudahnya.")
                         o1, o2 = st.columns(2)
                         with o1:
                             st.number_input("Angka km saat isi penuh PERTAMA", min_value=0, step=10, key="bantu_odo_awal")
