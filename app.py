@@ -347,12 +347,21 @@ st.markdown(
 .stApp [data-testid="stNumberInput"] button:hover { background: #e4ccf6 !important; }
 .stApp [data-testid="stNumberInput"] button svg { fill: var(--ungu) !important; }
 
+/* Kotak pilihan (selectbox) versi Streamlit terbaru */
+.stApp [data-testid="stSelectbox"] div:has(> input) {
+    background-color: #ffffff !important;
+    border: 1px solid rgba(74, 29, 115, 0.35) !important;
+    border-radius: 10px;
+}
+.stApp [data-testid="stSelectbox"] button { background: transparent !important; }
+.stApp [data-testid="stSelectbox"] svg { fill: var(--ungu) !important; }
+
 /* Ikon bantuan (?) */
 .stApp [data-testid="stTooltipIcon"], .stApp [data-testid="stTooltipIcon"] * {
     background: transparent !important;
     color: var(--ungu) !important;
 }
-.stApp [data-testid="stTooltipIcon"] svg { fill: var(--ungu) !important; stroke: var(--ungu) !important; }
+.stApp [data-testid="stTooltipIcon"] svg { fill: var(--ungu) !important; }
 
 /* Daftar pilihan dropdown (tampil di luar .stApp) */
 [data-baseweb="popover"] ul, [data-baseweb="popover"] li, [data-baseweb="menu"] {
@@ -363,17 +372,42 @@ st.markdown(
     background-color: #f3e6fb !important;
 }
 
-/* Tombol radio */
-.stApp [data-baseweb="radio"] > div:first-child {
+[role="listbox"], [role="listbox"] ul, [role="listbox"] li, [role="option"],
+[data-testid="stSelectboxVirtualDropdown"], [data-testid="stSelectboxVirtualDropdown"] * {
     background-color: #ffffff !important;
-    border-color: var(--ungu) !important;
+    color: #2a1040 !important;
+    -webkit-text-fill-color: #2a1040 !important;
 }
-.stApp [data-baseweb="radio"]:has(input:checked) > div:first-child {
+[role="option"]:hover, [role="option"][aria-selected="true"], [role="option"][data-focused="true"],
+[role="option"][data-focus-visible="true"] { background-color: #f3e6fb !important; }
+
+/* Tombol radio (struktur Streamlit terbaru) */
+.stApp [data-testid="stRadioOption"] > div > div:first-child {
+    background-color: #ffffff !important;
+    border: 2px solid var(--ungu) !important;
+}
+.stApp [data-testid="stRadioOption"] > div > div:first-child > div { background-color: transparent !important; }
+.stApp [data-testid="stRadioOption"][data-selected="true"] > div > div:first-child {
     background-color: var(--magenta) !important;
     border-color: var(--magenta) !important;
 }
-.stApp [data-baseweb="radio"] > div:first-child > div { background-color: #ffffff !important; }
-.stApp [data-baseweb="radio"]:not(:has(input:checked)) > div:first-child > div { background-color: transparent !important; }
+.stApp [data-testid="stRadioOption"][data-selected="true"] > div > div:first-child > div {
+    background-color: #ffffff !important;
+}
+
+/* Kotak pesan (sukses, peringatan, info) dibuat terang dan terbaca */
+.stApp [data-testid="stAlert"] {
+    background-color: rgba(255, 255, 255, 0.82) !important;
+    border: 1px solid var(--garis) !important;
+    border-left: 5px solid var(--magenta) !important;
+    border-radius: 12px;
+}
+.stApp [data-testid="stAlert"] *:not(svg):not(path) { color: var(--tinta) !important; background-color: transparent !important; }
+
+/* Teks keterangan */
+.stApp [data-testid="stCaptionContainer"], .stApp [data-testid="stCaptionContainer"] * {
+    color: var(--ungu) !important; opacity: 1 !important;
+}
 
 /* Tab */
 .stApp button[data-baseweb="tab"] p { font-weight: 600; font-size: 1rem; color: var(--ungu); }
@@ -404,6 +438,12 @@ st.markdown(
     border: 1px solid rgba(255, 255, 255, 0.75);
     border-radius: 12px;
 }
+.stApp [data-testid="stExpander"] summary, .stApp [data-testid="stExpander"] summary:hover,
+.stApp [data-testid="stExpander"] summary:focus, .stApp [data-testid="stExpander"] summary:active {
+    background-color: transparent !important;
+    color: var(--tinta) !important;
+}
+.stApp [data-testid="stExpander"] summary p, .stApp [data-testid="stExpander"] summary span { color: var(--tinta) !important; }
 .stApp [data-testid="stExpander"] summary p { font-weight: 600; }
 
 /* Blok hasil: satu-satunya blok gelap, jadi pusat perhatian */
@@ -576,15 +616,34 @@ with tab_hitung:
                 if ss["kendaraan"] == "Mobil":
                     st.toggle("AC menyala", key="ac")
             with j:
-                st.toggle("Bawaan atau penumpang berat", key="bawaan")
+                st.toggle("Bawaan berat", key="bawaan", help="Nyalakan kalau membawa banyak barang atau penumpang. Mesin jadi sedikit lebih boros.")
 
-            with st.expander("Biaya lain, patungan, dan cadangan"):
+            with st.expander("Biaya lain, patungan, dan bensin jaga-jaga"):
                 st.number_input("Tol, parkir, atau biaya lain (Rp)", min_value=0, step=5000, key="biaya_lain")
-                st.number_input("Jumlah orang yang patungan", min_value=1, max_value=50, step=1, key="penumpang")
-                st.slider(
-                    "Cadangan BBM (%)", 0, 30, key="cadangan",
-                    help="Tambahan untuk jaga-jaga: salah jalan, putar balik, atau mesin menyala saat diam.",
+                st.number_input(
+                    "Jumlah orang yang patungan", min_value=1, max_value=50, step=1, key="penumpang",
+                    help="Isi 1 kalau kamu sendiri. Total biaya akan dibagi rata ke semua orang.",
                 )
+                st.slider(
+                    "Tambahan bensin untuk jaga-jaga (%)", 0, 30, key="cadangan", format="%d%%",
+                    help="Di jalan, bensin yang terpakai sering lebih banyak dari hitungan di atas kertas.",
+                )
+                _p = ambil_parameter()
+                _dasar = hitung(**{**_p, "cadangan": 0})
+                _kini = hitung(**_p)
+                if ss["cadangan"] == 0:
+                    st.caption(
+                        "Saat ini tanpa tambahan: bensin dihitung pas sesuai jarak. Geser ke kanan kalau mau "
+                        "jaga-jaga, misalnya karena takut salah jalan, putar balik, atau mesin menyala lama saat macet. "
+                        "Bingung? Coba 10%."
+                    )
+                else:
+                    st.caption(
+                        f"Bensin yang dihitung naik dari {angka(_dasar['liter'], 1)} liter menjadi "
+                        f"{angka(_kini['liter'], 1)} liter, atau tambah sekitar "
+                        f"{rupiah(_kini['biaya_bbm'] - _dasar['biaya_bbm'])}. Pakai ini kalau kamu mau anggaran "
+                        "yang aman, tidak mepet."
+                    )
 
             st.button("Kembalikan ke awal", on_click=reset_semua, key="reset")
 
@@ -679,7 +738,7 @@ with tab_hitung:
             ("Total jarak", f"{angka(h['jarak_total'], 1)} km"),
             ("Konsumsi awal", f"{angka(ss['konsumsi'], 1)} km/liter"),
             ("Konsumsi setelah penyesuaian", f"{angka(h['konsumsi_efektif'], 1)} km/liter"),
-            ("Cadangan", f"{ss['cadangan']}%"),
+            ("Tambahan bensin jaga-jaga", f"{ss['cadangan']}%"),
             ("Kebutuhan BBM", f"{angka(h['liter'], 2)} liter"),
             (f"Harga {ss['jenis_bbm']}", f"{rupiah(ss['harga'])}/liter"),
             ("Biaya BBM", rupiah(h["biaya_bbm"])),
@@ -891,7 +950,7 @@ with tab_panduan:
             [{"Kondisi": k, "Pengali konsumsi": f"{v}x"} for k, v in LALU_LINTAS.items()]
             + [
                 {"Kondisi": "AC menyala (mobil)", "Pengali konsumsi": f"{FAKTOR_AC}x"},
-                {"Kondisi": "Bawaan atau penumpang berat", "Pengali konsumsi": f"{FAKTOR_BAWAAN}x"},
+                {"Kondisi": "Bawaan berat", "Pengali konsumsi": f"{FAKTOR_BAWAAN}x"},
             ]
         )
         st.dataframe(asumsi, hide_index=True)
