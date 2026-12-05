@@ -1,0 +1,7 @@
+# Simpan file ini di folder ".streamlit/config.toml" (sejajar dengan app.py)
+[theme]
+base = "light"
+primaryColor = "#b8217f"
+backgroundColor = "#f3d4f5"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#2a1040"
