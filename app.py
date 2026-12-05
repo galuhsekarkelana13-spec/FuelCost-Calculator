@@ -72,7 +72,18 @@ DEFAULTS = {
     "penumpang": 1,
     "cadangan": 0,
     "nama_trip": "",
+    "bantu_metode": "Isi bensin sampai penuh",
+    "bantu_km": 150.0,
+    "bantu_satuan": "Liter",
+    "bantu_liter": 3.5,
+    "bantu_rupiah": 35000,
+    "bantu_rp_isi": 20000,
+    "bantu_hari": 4,
+    "bantu_km_hari": 30.0,
+    "bantu_dash": 40.0,
+    "bantu_dash_satuan": "km/liter",
 }
+METODE_BANTU = ["Isi bensin sampai penuh", "Kebiasaan isi bensin", "Angka di dashboard"]
 
 ss = st.session_state
 for _k, _v in DEFAULTS.items():
@@ -145,6 +156,39 @@ def ambil_parameter():
 # =====================================
 # CALLBACK
 # =====================================
+
+def konsumsi_dari_bantuan():
+    """Kembalikan (km per liter atau None, pesan kesalahan atau None)."""
+    metode = ss["bantu_metode"]
+    harga = ss["harga"]
+    if metode == METODE_BANTU[0]:
+        if ss["bantu_satuan"] == "Liter":
+            liter = ss["bantu_liter"]
+        elif harga > 0:
+            liter = ss["bantu_rupiah"] / harga
+        else:
+            return None, "Isi harga per liter di bawah dulu, supaya rupiah bisa diubah jadi liter."
+        nilai = ss["bantu_km"] / liter
+    elif metode == METODE_BANTU[1]:
+        if harga <= 0:
+            return None, "Isi harga per liter di bawah dulu."
+        liter = ss["bantu_rp_isi"] / harga
+        nilai = ss["bantu_km_hari"] * ss["bantu_hari"] / liter
+    else:
+        v = ss["bantu_dash"]
+        nilai = v if ss["bantu_dash_satuan"] == "km/liter" else 100 / v
+    if not 1 <= nilai <= 120:
+        return None, f"Hasilnya {angka(nilai, 1)} km/liter, tampak tidak wajar. Periksa lagi angka yang diisi."
+    return nilai, None
+
+
+def pakai_konsumsi():
+    nilai, _ = konsumsi_dari_bantuan()
+    if nilai:
+        ss["konsumsi"] = round(nilai, 1)
+        st.toast(f"Konsumsi diatur ke {angka(nilai, 1)} km/liter")
+
+
 def ganti_kendaraan():
     ss["model"] = list(MODEL[ss["kendaraan"]])[0]
     ganti_model()
@@ -458,6 +502,51 @@ with tab_hitung:
                     "Kapasitas tangki (liter)", min_value=0.5, step=0.5,
                     format="%.1f", key="tangki",
                 )
+            with st.expander("Tidak tahu konsumsi BBM? Bantu hitung"):
+                st.markdown(
+                    "Konsumsi BBM adalah berapa kilometer yang bisa ditempuh dengan **1 liter** bensin. "
+                    "Makin besar angkanya, makin irit. Pilih cara termudah untukmu:"
+                )
+                st.radio("Cara menghitung", METODE_BANTU, key="bantu_metode")
+                if ss["bantu_metode"] == METODE_BANTU[0]:
+                    st.caption(
+                        "Isi bensin sampai penuh, reset trip meter ke 0, lalu pakai motor atau mobil seperti biasa. "
+                        "Saat mengisi sampai penuh lagi, catat jarak di trip meter dan bensin yang masuk."
+                    )
+                    st.number_input("Jarak di trip meter (km)", min_value=1.0, step=10.0, format="%.1f", key="bantu_km")
+                    st.radio("Bensin yang masuk dicatat dalam", ["Liter", "Rupiah"], horizontal=True, key="bantu_satuan")
+                    if ss["bantu_satuan"] == "Liter":
+                        st.number_input("Bensin yang masuk (liter)", min_value=0.1, step=0.5, format="%.1f", key="bantu_liter")
+                    else:
+                        st.number_input("Uang yang dibayar (Rp)", min_value=1000, step=5000, key="bantu_rupiah",
+                                        help="Diubah ke liter memakai harga per liter di bawah.")
+                elif ss["bantu_metode"] == METODE_BANTU[1]:
+                    st.caption("Cukup ingat kebiasaanmu: biasanya isi bensin berapa rupiah, dan habis dalam berapa hari.")
+                    st.number_input("Biasanya isi bensin (Rp)", min_value=1000, step=5000, key="bantu_rp_isi")
+                    st.number_input("Habis dalam berapa hari", min_value=1, max_value=60, step=1, key="bantu_hari")
+                    st.number_input("Jarak tempuh rata-rata per hari (km)", min_value=1.0, step=5.0, format="%.1f", key="bantu_km_hari")
+                else:
+                    st.caption("Banyak motor dan mobil menampilkan angka rata-rata konsumsi di layar dashboard.")
+                    st.radio("Satuan di dashboard", ["km/liter", "liter/100 km"], horizontal=True, key="bantu_dash_satuan")
+                    st.number_input("Angka di dashboard", min_value=0.1, step=0.5, format="%.1f", key="bantu_dash")
+
+                nilai, galat = konsumsi_dari_bantuan()
+                if galat:
+                    st.warning(galat)
+                else:
+                    banding = ""
+                    rata = MODEL[ss["kendaraan"]][ss["model"]][0]
+                    if ss["model"] != "Isi sendiri":
+                        beda = (nilai / rata - 1) * 100
+                        if abs(beda) < 5:
+                            banding = " Sama dengan rata-rata kelas kendaraanmu."
+                        elif beda > 0:
+                            banding = f" Lebih irit {angka(beda)}% dari rata-rata kelasnya."
+                        else:
+                            banding = f" Lebih boros {angka(-beda)}% dari rata-rata kelasnya."
+                    st.success(f"Konsumsimu sekitar **{angka(nilai, 1)} km per liter**.{banding}")
+                    st.button("Pakai angka ini", on_click=pakai_konsumsi, key="pakai_bantu")
+
             e, f = st.columns(2)
             with e:
                 st.selectbox("Jenis BBM", list(BBM), key="jenis_bbm", on_change=ganti_bbm)
@@ -783,6 +872,15 @@ with tab_panduan:
             "3. Hasil di sisi kanan berubah langsung. Pilih **Rutin** untuk melihat biaya bulanan dan tahunan.\n"
             "4. Buka **Bandingkan** untuk melihat BBM atau kendaraan mana yang lebih hemat.\n"
             "5. Simpan perjalanan ke **Riwayat**, lalu unduh cadangannya kalau mau dipakai lagi nanti."
+        )
+
+    with st.expander("Belum tahu konsumsi BBM kendaraanmu?"):
+        st.markdown(
+            "Di tab **Hitung**, buka *Tidak tahu konsumsi BBM? Bantu hitung*. Ada tiga cara:\n"
+            "- **Isi bensin sampai penuh:** paling akurat. Catat jarak di trip meter dan bensin yang masuk saat isi penuh berikutnya.\n"
+            "- **Kebiasaan isi bensin:** cukup ingat biasanya isi berapa rupiah dan habis dalam berapa hari.\n"
+            "- **Angka di dashboard:** salin angka rata-rata konsumsi dari layar kendaraan.\n\n"
+            "Kalau tidak sempat, biarkan angka awal. Itu rata-rata kelas kendaraan yang kamu pilih."
         )
 
     with st.expander("Asumsi perhitungan"):
