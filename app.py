@@ -91,8 +91,6 @@ DEFAULTS = {
     "nama_trip": "",
     "konsumsi_ukur": False,
     "bantu_metode": "Dari kebiasaan isi bensin (paling mudah)",
-    "bantu_cara_jarak": "Trip meter",
-    "bantu_km": 150.0,
     "bantu_odo_awal": 12000,
     "bantu_odo_akhir": 12150,
     "bantu_satuan": "Liter",
@@ -193,12 +191,9 @@ def konsumsi_dari_bantuan():
     harga = ss["harga"]
     rumus = ""
     if metode == M_PENUH:
-        if ss["bantu_cara_jarak"] == "Trip meter":
-            km = ss["bantu_km"]
-        else:
-            km = ss["bantu_odo_akhir"] - ss["bantu_odo_awal"]
-            if km <= 0:
-                return None, "Angka odometer kedua harus lebih besar dari angka odometer pertama.", ""
+        km = ss["bantu_odo_akhir"] - ss["bantu_odo_awal"]
+        if km <= 0:
+            return None, "Angka km yang kedua harus lebih besar dari angka km yang pertama, karena kendaraan sudah jalan di antaranya.", ""
         if ss["bantu_satuan"] == "Liter":
             liter = ss["bantu_liter"]
         elif harga > 0:
@@ -640,24 +635,25 @@ with tab_hitung:
                 elif ss["bantu_metode"] == M_PENUH:
                     st.info(
                         "**Tiga langkah:**\n"
-                        "1. Isi bensin **sampai penuh** (sampai pompa berhenti sendiri). Catat angka **trip meter** "
-                        "(atau odometer) saat itu. Kalau pakai trip meter, setel ke 0.\n"
-                        "2. Pakai kendaraan seperti biasa.\n"
-                        "3. Isi **sampai penuh lagi**. Catat berapa km yang sudah ditempuh, dan berapa liter (atau rupiah) "
-                        "bensin yang **masuk saat isi penuh kedua ini**."
+                        "1. Isi bensin **sampai penuh** (sampai pompa berhenti sendiri). Lihat dashboard, lalu catat "
+                        "**angka kilometer** yang tampil (angka panjang yang terus naik, misalnya 12.340).\n"
+                        "2. Pakai kendaraan seperti biasa beberapa hari.\n"
+                        "3. Isi **sampai penuh lagi**. Catat lagi angka kilometer di dashboard, dan catat berapa liter "
+                        "(atau rupiah) bensin yang **masuk saat isi penuh kedua ini**."
                     )
-                    st.radio("Jarak tempuh dicatat dari", ["Trip meter", "Odometer"], horizontal=True, key="bantu_cara_jarak")
-                    if ss["bantu_cara_jarak"] == "Trip meter":
+                    o1, o2 = st.columns(2)
+                    with o1:
                         st.number_input(
-                            "Angka trip meter sekarang (km)", min_value=1.0, step=10.0, format="%.2f", key="bantu_km",
-                            help="Jarak yang sudah ditempuh sejak isi penuh yang pertama.",
+                            "Angka km di dashboard saat isi penuh PERTAMA", min_value=0, step=10, key="bantu_odo_awal",
+                            help="Angka kilometer total di dashboard. Semua motor dan mobil punya.",
                         )
-                    else:
-                        o1, o2 = st.columns(2)
-                        with o1:
-                            st.number_input("Odometer saat isi penuh pertama (km)", min_value=0, step=10, key="bantu_odo_awal")
-                        with o2:
-                            st.number_input("Odometer saat isi penuh kedua (km)", min_value=0, step=10, key="bantu_odo_akhir")
+                    with o2:
+                        st.number_input(
+                            "Angka km di dashboard saat isi penuh KEDUA", min_value=0, step=10, key="bantu_odo_akhir",
+                        )
+                    _jarak = ss["bantu_odo_akhir"] - ss["bantu_odo_awal"]
+                    if _jarak > 0:
+                        st.caption(f"Berarti kendaraanmu sudah menempuh {angka(_jarak)} km di antara dua isi penuh itu.")
                     st.radio("Bensin yang masuk di isi penuh kedua", ["Liter", "Rupiah"], horizontal=True, key="bantu_satuan")
                     if ss["bantu_satuan"] == "Liter":
                         st.number_input("Berapa liter yang masuk?", min_value=0.1, step=0.5, format="%.2f", key="bantu_liter")
@@ -1044,7 +1040,7 @@ with tab_panduan:
     with st.expander("Belum tahu konsumsi BBM kendaraanmu?"):
         st.markdown(
             "Di tab **Hitung**, buka *Tidak tahu konsumsi BBM? Bantu hitung*. Ada tiga cara:\n"
-            "- **Isi bensin sampai penuh:** paling akurat. Catat jarak di trip meter dan bensin yang masuk saat isi penuh berikutnya.\n"
+            "- **Isi bensin sampai penuh:** paling akurat. Catat angka kilometer di dashboard saat isi penuh pertama dan kedua, serta bensin yang masuk saat isi penuh kedua.\n"
             "- **Kebiasaan isi bensin:** cukup ingat biasanya isi berapa rupiah dan habis dalam berapa hari.\n"
             "- **Angka di dashboard:** salin angka rata-rata konsumsi dari layar kendaraan.\n\n"
             "Kalau tidak sempat, biarkan angka awal. Itu rata-rata kelas kendaraan yang kamu pilih."
