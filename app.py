@@ -276,26 +276,60 @@ st.markdown(
     backdrop-filter: blur(10px);
 }
 
-/* Input tetap terang walau browser memakai tema gelap */
-.stApp [data-baseweb="input"], .stApp [data-baseweb="base-input"],
-.stApp [data-baseweb="select"] > div {
-    background-color: rgba(255, 255, 255, 0.88) !important;
+/* Input selalu terang dan terbaca, apa pun tema browser (semua lapisan dalam ikut dipaksa) */
+.stApp [data-baseweb="input"],
+.stApp [data-baseweb="input"] > div,
+.stApp [data-baseweb="base-input"],
+.stApp [data-baseweb="base-input"] > div,
+.stApp [data-baseweb="select"] > div,
+.stApp [data-baseweb="select"] div,
+.stApp [data-baseweb="textarea"],
+.stApp input, .stApp textarea {
+    background-color: #ffffff !important;
     color: var(--tinta) !important;
-    border-radius: 10px;
+    -webkit-text-fill-color: var(--tinta) !important;
+    caret-color: var(--magenta);
 }
-.stApp input { color: var(--tinta) !important; -webkit-text-fill-color: var(--tinta) !important; }
+.stApp [data-baseweb="input"], .stApp [data-baseweb="select"] > div {
+    border-radius: 10px;
+    border: 1px solid rgba(74, 29, 115, 0.35) !important;
+}
+.stApp [data-baseweb="select"] svg { fill: var(--ungu) !important; }
+.stApp input::placeholder { color: rgba(74, 29, 115, 0.55) !important; -webkit-text-fill-color: rgba(74, 29, 115, 0.55) !important; }
 .stApp [data-testid="stNumberInput"] button {
-    background: rgba(255, 255, 255, 0.95) !important;
+    background: #f3e6fb !important;
     color: var(--ungu) !important;
 }
-.stApp [role="radiogroup"] label > div:first-child {
-    background-color: #fff !important;
+.stApp [data-testid="stNumberInput"] button:hover { background: #e4ccf6 !important; }
+.stApp [data-testid="stNumberInput"] button svg { fill: var(--ungu) !important; }
+
+/* Ikon bantuan (?) */
+.stApp [data-testid="stTooltipIcon"], .stApp [data-testid="stTooltipIcon"] * {
+    background: transparent !important;
+    color: var(--ungu) !important;
+}
+.stApp [data-testid="stTooltipIcon"] svg { fill: var(--ungu) !important; stroke: var(--ungu) !important; }
+
+/* Daftar pilihan dropdown (tampil di luar .stApp) */
+[data-baseweb="popover"] ul, [data-baseweb="popover"] li, [data-baseweb="menu"] {
+    background-color: #ffffff !important;
+    color: #2a1040 !important;
+}
+[data-baseweb="popover"] li:hover, [data-baseweb="popover"] li[aria-selected="true"] {
+    background-color: #f3e6fb !important;
+}
+
+/* Tombol radio */
+.stApp [data-baseweb="radio"] > div:first-child {
+    background-color: #ffffff !important;
     border-color: var(--ungu) !important;
 }
-.stApp [role="radiogroup"] label:has(input:checked) > div:first-child {
+.stApp [data-baseweb="radio"]:has(input:checked) > div:first-child {
     background-color: var(--magenta) !important;
     border-color: var(--magenta) !important;
 }
+.stApp [data-baseweb="radio"] > div:first-child > div { background-color: #ffffff !important; }
+.stApp [data-baseweb="radio"]:not(:has(input:checked)) > div:first-child > div { background-color: transparent !important; }
 
 /* Tab */
 .stApp button[data-baseweb="tab"] p { font-weight: 600; font-size: 1rem; color: var(--ungu); }
